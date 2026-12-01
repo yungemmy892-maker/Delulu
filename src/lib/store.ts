@@ -5,13 +5,15 @@ import { randomUUID } from "node:crypto";
 
 export const STATUSES = ["new", "reviewing", "shortlisted", "declined"] as const;
 export type Status = (typeof STATUSES)[number];
-export type Application = { id: string; firstName: string; lastName: string; email: string; motivation: string; portfolio: string; status: Status; emailed: boolean; createdAt: string };
+export type Application = { id: string; firstName: string; lastName: string; email: string; motivation: string; portfolio: string; status: Status; emailed: boolean; createdAt: string; country?: string; city?: string; heardFrom?: string; agreedAt?: string; payRef?: string; payment?: Payment; welcomeSent?: boolean; receiptSent?: boolean };
+export type Payment = { status: "pending" | "submitted" | "paid" | "free"; amount: number; currency: string; reference?: string; method?: string; paidAt?: string; label?: string };
 export type Admin = { id: string; name: string; email: string; hash: string; createdAt: string; lastLogin?: { at: string; device: string; location: string } };
 export type Session = { id: string; adminId: string; expires: number };
-export type Post = { id: string; slug: string; title: string; excerpt: string; body: string; published: boolean; author: string; createdAt: string; updatedAt: string };
+export type Post = { id: string; slug: string; title: string; excerpt: string; body: string; published: boolean; author: string; createdAt: string; updatedAt: string; format?: "html" };
 export type Settings = { show: boolean; headline: string; deadline: string; startDate: string; note: string };
 
 const dir = process.env.DATA_DIR || path.join(process.cwd(), ".data");
+export const dataDir = dir;
 const fileOf = (n: string) => path.join(dir, `${n}.json`);
 
 // One global queue: every read-modify-write is serialised, so concurrent admins can't clobber each other.
@@ -37,13 +39,13 @@ const now = () => new Date().toISOString();
 
 /* applications */
 export const listApplications = () => get<Application>("applications");
-export const addApplication = (i: Pick<Application, "firstName" | "lastName" | "email" | "motivation" | "portfolio">) =>
+export const addApplication = (i: Omit<Application, "id" | "status" | "emailed" | "createdAt">) =>
   tx<Application, Application | null>("applications", (rows) => {
     if (rows.some((r) => r.email === i.email)) return null;
     const row: Application = { ...i, id: randomUUID(), status: "new", emailed: false, createdAt: now() };
     rows.unshift(row); return row;
   });
-export const updateApplication = (id: string, patch: Partial<Pick<Application, "status" | "emailed">>) =>
+export const updateApplication = (id: string, patch: Partial<Omit<Application, "id">>) =>
   tx<Application, Application | null>("applications", (rows) => { const r = rows.find((x) => x.id === id); if (!r) return null; Object.assign(r, patch); return r; });
 
 /* admins + sessions */
@@ -71,11 +73,11 @@ export const savePost = (i: { id?: string; title: string; excerpt: string; body:
   tx<Post, Post | null>("posts", (rows) => {
     if (i.id) {
       const p = rows.find((x) => x.id === i.id); if (!p) return null;
-      Object.assign(p, { title: i.title, excerpt: i.excerpt, body: i.body, published: i.published, updatedAt: now() }); return p;
+      Object.assign(p, { title: i.title, excerpt: i.excerpt, body: i.body, published: i.published, updatedAt: now(), format: "html" }); return p;
     }
     let slug = slugify(i.title), n = 2; const base = slug;
     while (rows.some((x) => x.slug === slug)) slug = `${base}-${n++}`;
-    const p: Post = { id: randomUUID(), slug, title: i.title, excerpt: i.excerpt, body: i.body, published: i.published, author, createdAt: now(), updatedAt: now() };
+    const p: Post = { id: randomUUID(), slug, title: i.title, excerpt: i.excerpt, body: i.body, published: i.published, author, createdAt: now(), updatedAt: now(), format: "html" };
     rows.push(p); return p;
   });
 export const deletePost = (id: string) => tx<Post, boolean>("posts", (rows) => { const i = rows.findIndex((p) => p.id === id); if (i < 0) return false; rows.splice(i, 1); return true; });
@@ -86,7 +88,7 @@ export const getSettings = async (): Promise<Settings> => ({ ...emptySettings, .
 export const saveSettings = (s: Settings) => tx<Settings, Settings>("settings", (rows) => { rows.splice(0, rows.length, s); return s; });
 
 /* notifications */
-export type Notice = { id: string; type: "application" | "admin" | "login"; title: string; detail: string; createdAt: string; readBy: string[]; actorId?: string };
+export type Notice = { id: string; type: "application" | "admin" | "login" | "payment"; title: string; detail: string; createdAt: string; readBy: string[]; actorId?: string };
 export const addNotice = (n: Pick<Notice, "type" | "title" | "detail" | "actorId">) =>
   tx<Notice, void>("notices", (rows) => { rows.unshift({ ...n, id: randomUUID(), createdAt: now(), readBy: [] }); rows.length = Math.min(rows.length, 200); });
 export const listNotices = async (adminId: string) =>
@@ -95,3 +97,35 @@ export const markNoticesRead = (adminId: string) =>
   tx<Notice, void>("notices", (rows) => { for (const r of rows) if (!r.readBy.includes(adminId)) r.readBy.push(adminId); });
 export const setLastLogin = (id: string, info: { at: string; device: string; location: string }) =>
   tx<Admin, void>("admins", (rows) => { const a = rows.find((x) => x.id === id); if (a) a.lastLogin = info; });
+
+/* invites (admins join by one-time code, then choose their own permanent password) */
+export type Invite = { id: string; hash: string; email: string; by: string; expires: number; used: boolean };
+export const createInvite = (i: { hash: string; email: string; by: string; expires: number }) =>
+  tx<Invite, void>("invites", (rows) => { const t = Date.now(); for (let k = rows.length - 1; k >= 0; k--) if (rows[k].expires < t || rows[k].used || rows[k].email === i.email) rows.splice(k, 1); rows.push({ ...i, id: randomUUID(), used: false }); });
+export const consumeInvite = (hash: string, email: string) =>
+  tx<Invite, boolean>("invites", (rows) => { const r = rows.find((x) => x.hash === hash && x.email === email && !x.used && x.expires > Date.now()); if (!r) return false; r.used = true; return true; });
+export const updateAdminHash = (id: string, hash: string) =>
+  tx<Admin, boolean>("admins", (rows) => { const a = rows.find((x) => x.id === id); if (!a) return false; a.hash = hash; return true; });
+
+/* web push */
+export type PushSub = { adminId: string; sub: { endpoint: string; keys: { p256dh: string; auth: string } } };
+export const listPushSubs = () => get<PushSub>("push");
+export const addPushSub = (p: PushSub) => tx<PushSub, void>("push", (rows) => { const i = rows.findIndex((x) => x.sub.endpoint === p.sub.endpoint); if (i >= 0) rows[i] = p; else rows.push(p); });
+export const removePushSub = (endpoint: string) => tx<PushSub, void>("push", (rows) => { const i = rows.findIndex((x) => x.sub.endpoint === endpoint); if (i >= 0) rows.splice(i, 1); });
+type Vapid = { publicKey: string; privateKey: string };
+export const getVapid = async () => (await get<Vapid>("vapid"))[0] || null;
+export const saveVapid = (k: Vapid) => tx<Vapid, void>("vapid", (rows) => { rows.splice(0, rows.length, k); });
+
+/* email history */
+export type EmailLog = { id: string; subject: string; audience: string; count: number; by: string; sentAt: string };
+export const logEmail = (e: Omit<EmailLog, "id" | "sentAt">) => tx<EmailLog, void>("emails", (rows) => { rows.unshift({ ...e, id: randomUUID(), sentAt: now() }); rows.length = Math.min(rows.length, 100); });
+export const listEmails = () => get<EmailLog>("emails");
+
+/* lookups + checkout settings */
+export const getApplication = async (id: string) => (await listApplications()).find((a) => a.id === id);
+export const findByPayRef = async (ref: string) => (ref ? (await listApplications()).find((a) => a.payRef === ref) : undefined);
+export const findByPaymentRef = async (reference: string) => (reference ? (await listApplications()).find((a) => a.payment?.reference === reference) : undefined);
+export type Checkout = { amount: number; currency: string; label: string; instructions: string };
+const emptyCheckout: Checkout = { amount: 0, currency: "NGN", label: "Programme registration", instructions: "" };
+export const getCheckout = async (): Promise<Checkout> => ({ ...emptyCheckout, ...((await get<Checkout>("checkout"))[0] || {}) });
+export const saveCheckout = (c: Checkout) => tx<Checkout, Checkout>("checkout", (rows) => { rows.splice(0, rows.length, c); return c; });

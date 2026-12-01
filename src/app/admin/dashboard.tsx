@@ -1,91 +1,46 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import "./admin-ui.css";
-
-type Status = "new" | "reviewing" | "shortlisted" | "declined";
-type App = { id: string; firstName: string; lastName: string; email: string; motivation: string; portfolio: string; status: Status; emailed: boolean; createdAt: string };
-const STATUSES: Status[] = ["new", "reviewing", "shortlisted", "declined"];
-
-export function Applications() {
-  const router = useRouter();
-  const [apps, setApps] = useState<App[] | null>(null);
-  const [q, setQ] = useState("");
-  const [filter, setFilter] = useState<Status | "all">("all");
-  const [open, setOpen] = useState<string | null>(null);
-  const [err, setErr] = useState("");
-
-  useEffect(() => {
-    fetch("/api/admin/applications").then(async (r) => {
-      if (r.status === 401) return router.refresh();
-      setApps((await r.json()).applications);
-    }).catch(() => setErr("Couldn't load applications."));
-  }, [router]);
-
-  const shown = useMemo(() => (apps || []).filter((a) =>
-    (filter === "all" || a.status === filter) &&
-    `${a.firstName} ${a.lastName} ${a.email}`.toLowerCase().includes(q.toLowerCase())), [apps, q, filter]);
-  const count = (s: Status) => (apps || []).filter((a) => a.status === s).length;
-
-  async function setStatus(id: string, status: Status) {
-    const prev = apps;
-    setApps((p) => p && p.map((a) => (a.id === id ? { ...a, status } : a)));
-    const r = await fetch("/api/admin/applications", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, status }) });
-    if (!r.ok) { setApps(prev); setErr("Couldn't update status."); }
-  }
-
-  return (
-    <>
-      <div className="toolbar">
-        <input placeholder="Search name or email…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search applications" />
-        <a className="btn btn-ghost" href="/api/admin/applications?format=csv">Export CSV ↓</a>
-        <div className="chips">
-          {(["all", ...STATUSES] as const).map((s) => <button key={s} className={filter === s ? "on" : ""} onClick={() => setFilter(s)}>{s} <span className="cnt">{apps ? (s === "all" ? apps.length : count(s)) : "·"}</span></button>)}
-        </div>
-      </div>
-      {err && <p className="err" role="alert">{err}</p>}
-      <div className="list">
-        {apps === null ? <p className="empty">Loading…</p> : shown.length === 0 ? <p className="empty">{apps.length ? "No matches." : "Applications will appear here as they arrive."}</p> :
-          shown.map((a) => (
-            <article key={a.id} className={open === a.id ? "open" : ""}>
-              <div className="row" onClick={() => setOpen(open === a.id ? null : a.id)}>
-                <span className="av">{a.firstName[0]}{a.lastName[0]}</span>
-                <div><strong>{a.firstName} {a.lastName}</strong><small>{a.email}</small></div>
-                <time>{new Date(a.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</time>
-                <select value={a.status} className={`st ${a.status}`} onClick={(e) => e.stopPropagation()} onChange={(e) => setStatus(a.id, e.target.value as Status)} aria-label={`Status for ${a.firstName}`}>
-                  {STATUSES.map((s) => <option key={s}>{s}</option>)}
-                </select>
-              </div>
-              {open === a.id && <div className="detail"><p>{a.motivation}</p>{a.portfolio && <a href={a.portfolio} target="_blank" rel="noopener noreferrer">{a.portfolio} ↗</a>}</div>}
-            </article>
-          ))}
-      </div>
-    </>
-  );
-}
-
+import { api } from "./api";
+import { Applications } from "./applications";
+import { Announcement } from "./announcement-panel";
+import { Emails } from "./email-panel";
 import { Bell } from "./notifications";
 import { Overview } from "./overview";
+import { Payments } from "./payments-panel";
 import { Posts } from "./posts-panel";
-import { Announcement } from "./announcement-panel";
+import { PushToggle } from "./push-toggle";
 import { Team } from "./team-panel";
 
-const TABS = ["Overview", "Applications", "Blog", "Announcement", "Team"] as const;
+const TABS = ["Overview", "Applications", "Blog", "Emails", "Payments", "Announcement", "Team"] as const;
 type Tab = (typeof TABS)[number];
 const DESC: Record<Tab, string> = {
   Overview: "Everything that needs your attention, in one place.",
-  Applications: "Review applicants, update their status and export the list.",
+  Applications: "Review applicants, open their full details and update their status.",
   Blog: "Write and publish stories for the website.",
+  Emails: "Send follow-up emails to applicants, with your own fonts, colours, links and pictures.",
+  Payments: "Set the registration fee, see payment methods and connection status.",
   Announcement: "Set the cohort dates shown on the homepage.",
-  Team: "Manage who can sign in, and see where they signed in from.",
+  Team: "Invite admins, see where they signed in from, and manage your own password.",
 };
 
 export function Dashboard({ name }: { name: string }) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("Overview");
   const [menu, setMenu] = useState(false);
+  const [live, setLive] = useState<number | null>(null);
+  const [mailTo, setMailTo] = useState<string | undefined>();
+
+  useEffect(() => { // live visitor count, refreshed every 5 seconds
+    let on = true;
+    const tick = () => api<{ online: number }>("/api/admin/presence").then((r) => on && r.ok && setLive(r.data.online)).catch(() => {});
+    tick(); const t = setInterval(tick, 5000);
+    return () => { on = false; clearInterval(t); };
+  }, []);
+
   async function logout() { await fetch("/api/admin/logout", { method: "POST" }); router.refresh(); }
-  const go = (t: Tab) => { setTab(t); setMenu(false); };
+  const go = (t: Tab) => { setTab(t); setMenu(false); window.scrollTo({ top: 0 }); };
+  const email = (id: string) => { setMailTo(id); go("Emails"); };
   const links = TABS.map((t) => <button key={t} className={tab === t ? "on" : ""} aria-current={tab === t ? "page" : undefined} onClick={() => go(t)}>{t}</button>);
 
   return (
@@ -95,6 +50,8 @@ export function Dashboard({ name }: { name: string }) {
         <div className="logo">DELU<i /></div>
         <nav className="top-nav" aria-label="Admin">{links}</nav>
         <div className="top-right">
+          <span className="live-chip" title="People on the website right now (updates every 5 seconds)"><i />{live ?? "–"} online</span>
+          <PushToggle />
           <Bell />
           <span className="me"><b className="av">{name.slice(0, 1).toUpperCase()}</b><span>{name}</span></span>
           <button className="btn btn-ghost top-out" onClick={logout}>Sign out</button>
@@ -111,9 +68,11 @@ export function Dashboard({ name }: { name: string }) {
 
       <main className="adm-main">
         <div className="page-head"><div><h1>{tab}</h1><p className="sub">{DESC[tab]}</p></div><a className="btn btn-ghost view-site" href="/" target="_blank">View site ↗</a></div>
-        {tab === "Overview" && <Overview name={name} onGo={go} />}
-        {tab === "Applications" && <Applications />}
+        {tab === "Overview" && <Overview name={name} onGo={go} live={live} />}
+        {tab === "Applications" && <Applications onEmail={email} />}
         {tab === "Blog" && <Posts />}
+        {tab === "Emails" && <Emails key={mailTo || "none"} preset={mailTo} />}
+        {tab === "Payments" && <Payments />}
         {tab === "Announcement" && <Announcement />}
         {tab === "Team" && <Team />}
       </main>

@@ -9,3 +9,5 @@ export function limited(key: string, max: number, windowMs: number) {
   return recent.length > max;
 }
 export const clientIp = (r: Request) => r.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
+/** Rejects cross-site POSTs (cookies are also SameSite=Lax). */
+export function sameOrigin(r: Request) { const o = r.headers.get("origin"); if (!o) return true; try { return new URL(o).host === r.headers.get("host"); } catch { return false; } }

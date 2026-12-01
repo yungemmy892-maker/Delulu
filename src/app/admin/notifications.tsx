@@ -2,8 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 
-type N = { id: string; type: "application" | "admin" | "login"; title: string; detail: string; createdAt: string; read: boolean };
-const ICON = { application: "✎", admin: "★", login: "⌁" } as const;
+type N = { id: string; type: "application" | "admin" | "login" | "payment"; title: string; detail: string; createdAt: string; read: boolean };
+const ICON = { application: "✎", admin: "★", login: "⌁", payment: "✓" } as const;
 function ago(iso: string) {
   const m = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 6e4));
   return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;

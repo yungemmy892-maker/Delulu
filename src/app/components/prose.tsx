@@ -25,6 +25,9 @@ export function Prose({ text }: { text: string }) {
   return (
     <div className="prose">
       {blocks.map((b, i) => {
+        const im = b.match(/^!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/);
+        // eslint-disable-next-line @next/next/no-img-element
+        if (im) return <img key={i} src={im[2]} alt={im[1]} loading="lazy" />;
         if (b.startsWith("### ")) return <h3 key={i}>{inline(b.slice(4))}</h3>;
         if (b.startsWith("## ")) return <h2 key={i}>{inline(b.slice(3))}</h2>;
         const ls = b.split("\n");

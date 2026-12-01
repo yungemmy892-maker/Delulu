@@ -3,17 +3,17 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { fmtDate } from "@/lib/format";
 
-type Tab = "Overview" | "Applications" | "Blog" | "Announcement" | "Team";
+type Tab = "Overview" | "Applications" | "Blog" | "Emails" | "Payments" | "Announcement" | "Team";
 type O = {
   counts: { total: number; new: number; shortlisted: number; published: number; drafts: number; admins: number };
   recent: { id: string; name: string; email: string; createdAt: string; status: string }[];
   settings: { show: boolean; headline: string; deadline: string; startDate: string; note: string };
-  activity: { id: string; type: "application" | "admin" | "login"; title: string; detail: string; createdAt: string }[];
+  activity: { id: string; type: "application" | "admin" | "login" | "payment"; title: string; detail: string; createdAt: string }[];
 };
-const ICON = { application: "✎", admin: "★", login: "⌁" } as const;
+const ICON = { application: "✎", admin: "★", login: "⌁", payment: "✓" } as const;
 const ago = (iso: string) => { const m = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 6e4)); return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
 
-export function Overview({ name, onGo }: { name: string; onGo: (t: Tab) => void }) {
+export function Overview({ name, onGo, live: online }: { name: string; onGo: (t: Tab) => void; live: number | null }) {
   const [o, setO] = useState<O | null>(null);
   const [hi, setHi] = useState("Welcome");
   useEffect(() => { const h = new Date().getHours(); setHi(h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"); api<O>("/api/admin/overview").then((r) => r.ok && setO(r.data)); }, []);
@@ -28,6 +28,7 @@ export function Overview({ name, onGo }: { name: string; onGo: (t: Tab) => void 
           <p className="mono">{hi}</p>
           <h2>{name.split(" ")[0]}, here&apos;s your day.</h2>
           <p>{c.new > 0 ? <><b>{c.new} new application{c.new > 1 ? "s" : ""}</b> waiting for your review.</> : "You're all caught up — nothing needs review right now."}</p>
+          <p className="live-line"><i /> <b>{online ?? "–"}</b> {online === 1 ? "person is" : "people are"} on the website right now</p>
         </div>
         <button className="btn btn-lime" onClick={() => onGo(c.new > 0 ? "Applications" : "Blog")}>{c.new > 0 ? "Review applications" : "Write a post"} <span aria-hidden>↗</span></button>
       </section>

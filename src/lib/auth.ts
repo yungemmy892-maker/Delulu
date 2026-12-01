@@ -32,7 +32,7 @@ export async function getAdmin() {
   return a ? { id: a.id, name: a.name, email: a.email } : null;
 }
 export const isAdmin = async () => !!(await getAdmin());
-export const checkPassword = (p: unknown) => (typeof p === "string" && p.length >= 8 && p.length <= 200 ? "" : "Password must be at least 8 characters.");
+export const checkPassword = (p: unknown) => (typeof p === "string" && p.length >= 8 && p.length <= 200 && /[A-Za-z]/.test(p) && /\d/.test(p) ? "" : "Use at least 8 characters with a letter and a number.");
 
 /** Start a session and record where/what the admin signed in from. */
 export async function signIn(res: NextResponse, admin: { id: string; name: string }, request: Request) {
